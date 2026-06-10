@@ -7,9 +7,15 @@
 Configure these values outside source control:
 
 - `SUPABASE_DB_URL`
-- `Twilio__AccountSid`
-- `Twilio__AuthToken`
 - `InternalApi__ServiceKey`
+
+Twilio Account SID and Auth Token are stored per establishment in the agent
+settings screen. Do not configure them as global App Settings.
+
+Optional Twilio/Data Protection values:
+
+- `Twilio__MaxSendAttempts`
+- `DataProtection__KeysPath`
 
 Optional seed values:
 

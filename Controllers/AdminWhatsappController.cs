@@ -201,11 +201,13 @@ public sealed class AdminWhatsappController : ControllerBase
         TwilioMessageSendResult sendResult;
         try
         {
+            var twilioCredentials = await repository.GetRequiredTwilioCredentialsAsync(storeId, cancellationToken);
             sendResult = await twilioMessageClient.SendWhatsappMessageAsync(
                 from: storeId,
                 to: normalizedPhoneNumber,
                 body: message,
-                cancellationToken);
+                credentials: twilioCredentials,
+                cancellationToken: cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

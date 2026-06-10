@@ -119,11 +119,13 @@ public sealed class StaffNotificationService
                 settings.StaffNotificationPhoneNumber,
                 customerLabel);
 
+            var twilioCredentials = await _repository.GetRequiredTwilioCredentialsAsync(trimmedStoreId, cancellationToken);
             var sendResult = await _twilioMessageClient.SendWhatsappMessageAsync(
                 from: trimmedStoreId,
                 to: settings.StaffNotificationPhoneNumber,
                 body: string.Format(messageFormat, customerLabel),
-                cancellationToken);
+                credentials: twilioCredentials,
+                cancellationToken: cancellationToken);
 
             await _applicationLogService.RecordAsync(
                 $"Staff notification sent. Type={notificationType}; StoreId={trimmedStoreId}; ResponsiblePhone={settings.StaffNotificationPhoneNumber}; TwilioSid={sendResult.Sid}; TwilioStatus={sendResult.Status}.",

@@ -267,11 +267,13 @@ public sealed class AgentService
             TwilioMessageSendResult sendResult;
             try
             {
+                var twilioCredentials = await _repository.GetRequiredTwilioCredentialsAsync(storeId, cancellationToken);
                 sendResult = await _twilioMessageClient.SendWhatsappMessageAsync(
                     from: storeId,
                     to: whatsappAddress,
                     body: message,
-                    cancellationToken);
+                    credentials: twilioCredentials,
+                    cancellationToken: cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
