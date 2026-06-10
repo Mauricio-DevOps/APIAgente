@@ -76,11 +76,13 @@ public sealed class WhatsappMessageWorker : BackgroundService
                     job.FeedbackSolicitationId,
                     cancellationToken);
 
+            var twilioCredentials = await _repository.GetRequiredTwilioCredentialsAsync(job.StoreId, cancellationToken);
             var sendResult = await _twilioMessageClient.SendWhatsappMessageAsync(
                 from: job.StoreId,
                 to: job.PhoneNumber,
                 body: outputText,
-                cancellationToken);
+                credentials: twilioCredentials,
+                cancellationToken: cancellationToken);
 
             try
             {

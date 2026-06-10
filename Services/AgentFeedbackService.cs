@@ -230,11 +230,13 @@ public sealed class AgentFeedbackService
         TwilioMessageSendResult sendResult;
         try
         {
+            var twilioCredentials = await _repository.GetRequiredTwilioCredentialsAsync(solicitation.StoreId, cancellationToken);
             sendResult = await _twilioMessageClient.SendWhatsappMessageAsync(
                 from: solicitation.StoreId,
                 to: whatsappAddress,
                 body: solicitation.Message,
-                cancellationToken);
+                credentials: twilioCredentials,
+                cancellationToken: cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

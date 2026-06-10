@@ -98,29 +98,59 @@ public sealed class AdminAgentController : ControllerBase
                 statusCode: StatusCodes.Status400BadRequest);
         }
 
-        await applicationLogService.RecordAsync(
-            $"Saving agent notification settings. StoreId={request.StoreId.Trim()}; SubmittedResponsiblePhone={request.StaffNotificationPhoneNumber?.Trim()}.",
-            cancellationToken);
-        logger.LogInformation(
-            "Saving agent notification settings. StoreId={StoreId}; SubmittedResponsiblePhone={SubmittedResponsiblePhone}.",
-            request.StoreId.Trim(),
-            request.StaffNotificationPhoneNumber?.Trim());
-
-        var saved = await repository.UpsertAgentNotificationSettingsAsync(
-            request with
-            {
-                StoreId = request.StoreId.Trim(),
-                StaffNotificationPhoneNumber = request.StaffNotificationPhoneNumber?.Trim()
-            },
-            cancellationToken);
+        var trimmedStoreId = request.StoreId.Trim();
+        var trimmedResponsiblePhone = request.StaffNotificationPhoneNumber?.Trim();
+        var trimmedTwilioAccountSid = request.TwilioAccountSid?.Trim();
+        var trimmedTwilioAuthToken = request.TwilioAuthToken?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedTwilioAccountSid) &&
+            !string.IsNullOrWhiteSpace(trimmedTwilioAuthToken))
+        {
+            return Problem(
+                title: "Invalid agent notification settings request",
+                detail: "Twilio Account SID is required when Twilio Auth Token is provided.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
 
         await applicationLogService.RecordAsync(
-            $"Agent notification settings saved. StoreId={saved.StoreId}; SavedResponsiblePhone={saved.StaffNotificationPhoneNumber}; UpdatedAtUtc={saved.UpdatedAtUtc}.",
+            $"Saving agent notification settings. StoreId={trimmedStoreId}; SubmittedResponsiblePhone={trimmedResponsiblePhone}; SubmittedTwilioAccountSid={trimmedTwilioAccountSid}; SubmittedTwilioAuthTokenProvided={!string.IsNullOrWhiteSpace(trimmedTwilioAuthToken)}.",
             cancellationToken);
         logger.LogInformation(
-            "Agent notification settings saved. StoreId={StoreId}; SavedResponsiblePhone={SavedResponsiblePhone}; UpdatedAtUtc={UpdatedAtUtc}.",
+            "Saving agent notification settings. StoreId={StoreId}; SubmittedResponsiblePhone={SubmittedResponsiblePhone}; SubmittedTwilioAccountSid={SubmittedTwilioAccountSid}; SubmittedTwilioAuthTokenProvided={SubmittedTwilioAuthTokenProvided}.",
+            trimmedStoreId,
+            trimmedResponsiblePhone,
+            trimmedTwilioAccountSid,
+            !string.IsNullOrWhiteSpace(trimmedTwilioAuthToken));
+
+        AgentNotificationSettingsResponse saved;
+        try
+        {
+            saved = await repository.UpsertAgentNotificationSettingsAsync(
+                request with
+                {
+                    StoreId = trimmedStoreId,
+                    StaffNotificationPhoneNumber = trimmedResponsiblePhone,
+                    TwilioAccountSid = trimmedTwilioAccountSid,
+                    TwilioAuthToken = trimmedTwilioAuthToken
+                },
+                cancellationToken);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Problem(
+                title: "Invalid agent notification settings request",
+                detail: ex.Message,
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        await applicationLogService.RecordAsync(
+            $"Agent notification settings saved. StoreId={saved.StoreId}; SavedResponsiblePhone={saved.StaffNotificationPhoneNumber}; SavedTwilioAccountSid={saved.TwilioAccountSid}; HasTwilioAuthToken={saved.HasTwilioAuthToken}; UpdatedAtUtc={saved.UpdatedAtUtc}.",
+            cancellationToken);
+        logger.LogInformation(
+            "Agent notification settings saved. StoreId={StoreId}; SavedResponsiblePhone={SavedResponsiblePhone}; SavedTwilioAccountSid={SavedTwilioAccountSid}; HasTwilioAuthToken={HasTwilioAuthToken}; UpdatedAtUtc={UpdatedAtUtc}.",
             saved.StoreId,
             saved.StaffNotificationPhoneNumber,
+            saved.TwilioAccountSid,
+            saved.HasTwilioAuthToken,
             saved.UpdatedAtUtc);
 
         return Ok(saved);
@@ -142,7 +172,6 @@ public sealed class AdminAgentController : ControllerBase
 
         return Ok(await feedbackService.GetSettingsAsync(storeId.Trim(), cancellationToken));
     }
-
     [HttpPut("feedback/settings")]
     public async Task<IActionResult> SaveFeedbackSettings(
         [FromBody] AgentFeedbackSettingsUpsertRequest request,

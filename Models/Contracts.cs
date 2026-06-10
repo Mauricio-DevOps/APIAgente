@@ -700,11 +700,15 @@ public sealed record AgentPersonaSettingsUpsertRequest(
 public sealed record AgentNotificationSettingsResponse(
     string StoreId,
     string? StaffNotificationPhoneNumber,
+    string? TwilioAccountSid,
+    bool HasTwilioAuthToken,
     string UpdatedAtUtc);
 
 public sealed record AgentNotificationSettingsUpsertRequest(
     [param: Required] string StoreId,
-    string? StaffNotificationPhoneNumber);
+    string? StaffNotificationPhoneNumber,
+    string? TwilioAccountSid,
+    string? TwilioAuthToken);
 
 public sealed record AgentPersonaFaqResponse(
     string Id,

@@ -2,6 +2,7 @@ using AtendenteWhatssApp.Models;
 using AtendenteWhatssApp.Options;
 using Npgsql;
 using NpgsqlTypes;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -52,13 +53,16 @@ public sealed class WhatsappRepository
 
     private readonly string _connectionString;
     private readonly SeedCompanyOptions _seedCompanyOptions;
+    private readonly IDataProtector _twilioAuthTokenProtector;
 
     public WhatsappRepository(
         IOptions<DatabaseOptions> databaseOptions,
         IOptions<SeedCompanyOptions> seedCompanyOptions,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IDataProtectionProvider dataProtectionProvider)
     {
         _seedCompanyOptions = seedCompanyOptions.Value;
+        _twilioAuthTokenProtector = dataProtectionProvider.CreateProtector("AtendenteWhatssApp.TwilioAuthToken.v1");
         var configuredConnectionString = FirstNonEmpty(
             databaseOptions.Value.ConnectionString,
             configuration["SUPABASE_DB_URL"],
@@ -241,6 +245,8 @@ public sealed class WhatsappRepository
             CREATE TABLE IF NOT EXISTS AgentNotificationSettings (
                 StoreId TEXT PRIMARY KEY,
                 StaffNotificationPhoneNumber TEXT NULL,
+                TwilioAccountSid TEXT NULL,
+                ProtectedTwilioAuthToken TEXT NULL,
                 CreatedAtUtc TEXT NOT NULL,
                 UpdatedAtUtc TEXT NOT NULL
             );
@@ -491,6 +497,20 @@ public sealed class WhatsappRepository
         {
             var alterCommand = connection.CreateCommand();
             alterCommand.CommandText = "ALTER TABLE WhatsappMessageJobs ADD COLUMN FeedbackSolicitationId TEXT NULL;";
+            await alterCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (!await TableHasColumnAsync(connection, "AgentNotificationSettings", "TwilioAccountSid", cancellationToken))
+        {
+            var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = "ALTER TABLE AgentNotificationSettings ADD COLUMN TwilioAccountSid TEXT NULL;";
+            await alterCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (!await TableHasColumnAsync(connection, "AgentNotificationSettings", "ProtectedTwilioAuthToken", cancellationToken))
+        {
+            var alterCommand = connection.CreateCommand();
+            alterCommand.CommandText = "ALTER TABLE AgentNotificationSettings ADD COLUMN ProtectedTwilioAuthToken TEXT NULL;";
             await alterCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -1461,7 +1481,7 @@ public sealed class WhatsappRepository
         var command = connection.CreateCommand();
         command.CommandText =
             """
-            SELECT StaffNotificationPhoneNumber, UpdatedAtUtc
+            SELECT StaffNotificationPhoneNumber, TwilioAccountSid, ProtectedTwilioAuthToken, UpdatedAtUtc
             FROM AgentNotificationSettings
             WHERE StoreId = @storeId
             LIMIT 1;
@@ -1474,13 +1494,17 @@ public sealed class WhatsappRepository
             return new AgentNotificationSettingsResponse(
                 normalizedStoreId,
                 StaffNotificationPhoneNumber: null,
+                TwilioAccountSid: null,
+                HasTwilioAuthToken: false,
                 UpdatedAtUtc: string.Empty);
         }
 
         return new AgentNotificationSettingsResponse(
             normalizedStoreId,
             reader.IsDBNull(0) ? null : reader.GetString(0),
-            reader.GetString(1));
+            reader.IsDBNull(1) ? null : reader.GetString(1),
+            !reader.IsDBNull(2),
+            reader.GetString(3));
     }
 
     public async Task<AgentNotificationSettingsResponse> UpsertAgentNotificationSettingsAsync(
@@ -1489,28 +1513,100 @@ public sealed class WhatsappRepository
     {
         var storeId = request.StoreId.Trim();
         var phoneNumber = NormalizeStaffNotificationPhoneNumber(request.StaffNotificationPhoneNumber);
+        var twilioAccountSid = NormalizeOptionalText(request.TwilioAccountSid);
+        var twilioAuthToken = NormalizeOptionalText(request.TwilioAuthToken);
         var now = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 
+        await using var connection = new NpgsqlConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        var existingProtectedAuthToken = await GetProtectedTwilioAuthTokenAsync(connection, storeId, cancellationToken);
+        string? protectedTwilioAuthToken = null;
+        if (twilioAccountSid is not null)
+        {
+            protectedTwilioAuthToken = twilioAuthToken is not null
+                ? _twilioAuthTokenProtector.Protect(twilioAuthToken)
+                : existingProtectedAuthToken;
+
+            if (protectedTwilioAuthToken is null)
+            {
+                throw new InvalidOperationException("Informe o Twilio Auth Token para salvar as credenciais do WhatsApp.");
+            }
+        }
+
+        var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            INSERT INTO AgentNotificationSettings
+                (StoreId, StaffNotificationPhoneNumber, TwilioAccountSid, ProtectedTwilioAuthToken, CreatedAtUtc, UpdatedAtUtc)
+            VALUES
+                (@storeId, @phoneNumber, @twilioAccountSid, @protectedTwilioAuthToken, @updatedAtUtc, @updatedAtUtc)
+            ON CONFLICT(StoreId) DO UPDATE SET
+                StaffNotificationPhoneNumber = excluded.StaffNotificationPhoneNumber,
+                TwilioAccountSid = excluded.TwilioAccountSid,
+                ProtectedTwilioAuthToken = excluded.ProtectedTwilioAuthToken,
+                UpdatedAtUtc = excluded.UpdatedAtUtc;
+            """;
+        command.Parameters.AddWithValue("@storeId", storeId);
+        command.Parameters.AddWithValue("@phoneNumber", (object?)phoneNumber ?? DBNull.Value);
+        command.Parameters.AddWithValue("@twilioAccountSid", (object?)twilioAccountSid ?? DBNull.Value);
+        command.Parameters.AddWithValue("@protectedTwilioAuthToken", (object?)protectedTwilioAuthToken ?? DBNull.Value);
+        command.Parameters.AddWithValue("@updatedAtUtc", now);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        return new AgentNotificationSettingsResponse(
+            storeId,
+            phoneNumber,
+            twilioAccountSid,
+            protectedTwilioAuthToken is not null,
+            now);
+    }
+
+    public async Task<TwilioCredentials> GetRequiredTwilioCredentialsAsync(
+        string storeId,
+        CancellationToken cancellationToken)
+    {
+        var normalizedStoreId = storeId.Trim();
         await using var connection = new NpgsqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
         var command = connection.CreateCommand();
         command.CommandText =
             """
-            INSERT INTO AgentNotificationSettings
-                (StoreId, StaffNotificationPhoneNumber, CreatedAtUtc, UpdatedAtUtc)
-            VALUES
-                (@storeId, @phoneNumber, @updatedAtUtc, @updatedAtUtc)
-            ON CONFLICT(StoreId) DO UPDATE SET
-                StaffNotificationPhoneNumber = excluded.StaffNotificationPhoneNumber,
-                UpdatedAtUtc = excluded.UpdatedAtUtc;
+            SELECT TwilioAccountSid, ProtectedTwilioAuthToken
+            FROM AgentNotificationSettings
+            WHERE StoreId = @storeId
+            LIMIT 1;
             """;
-        command.Parameters.AddWithValue("@storeId", storeId);
-        command.Parameters.AddWithValue("@phoneNumber", (object?)phoneNumber ?? DBNull.Value);
-        command.Parameters.AddWithValue("@updatedAtUtc", now);
-        await command.ExecuteNonQueryAsync(cancellationToken);
+        command.Parameters.AddWithValue("@storeId", normalizedStoreId);
 
-        return new AgentNotificationSettingsResponse(storeId, phoneNumber, now);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken) ||
+            reader.IsDBNull(0) ||
+            reader.IsDBNull(1))
+        {
+            throw new InvalidOperationException(
+                $"Twilio credentials are not configured for StoreId {normalizedStoreId}. Configure Twilio Account SID and Auth Token in the agent settings.");
+        }
+
+        var accountSid = reader.GetString(0).Trim();
+        var protectedAuthToken = reader.GetString(1);
+        if (string.IsNullOrWhiteSpace(accountSid) || string.IsNullOrWhiteSpace(protectedAuthToken))
+        {
+            throw new InvalidOperationException(
+                $"Twilio credentials are not configured for StoreId {normalizedStoreId}. Configure Twilio Account SID and Auth Token in the agent settings.");
+        }
+
+        try
+        {
+            return new TwilioCredentials(accountSid, _twilioAuthTokenProtector.Unprotect(protectedAuthToken));
+        }
+        catch (CryptographicException ex)
+        {
+            throw new InvalidOperationException(
+                $"Twilio Auth Token for StoreId {normalizedStoreId} could not be decrypted. Re-save the token in the agent settings.",
+                ex);
+        }
     }
 
     public async Task RecordApplicationLogAsync(
@@ -5227,6 +5323,25 @@ public sealed class WhatsappRepository
     private static string? NormalizeOptionalText(string? value)
     {
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private static async Task<string?> GetProtectedTwilioAuthTokenAsync(
+        NpgsqlConnection connection,
+        string storeId,
+        CancellationToken cancellationToken)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText =
+            """
+            SELECT ProtectedTwilioAuthToken
+            FROM AgentNotificationSettings
+            WHERE StoreId = @storeId
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("@storeId", storeId);
+
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        return value is DBNull or null ? null : Convert.ToString(value, CultureInfo.InvariantCulture);
     }
 
     private static string? NormalizeStaffNotificationPhoneNumber(string? value)

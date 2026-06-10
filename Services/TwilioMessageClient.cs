@@ -1,34 +1,33 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using AtendenteWhatssApp.Options;
-using Microsoft.Extensions.Options;
 
 namespace AtendenteWhatssApp.Services;
 
 public sealed class TwilioMessageClient
 {
     private readonly HttpClient _httpClient;
-    private readonly TwilioOptions _options;
 
-    public TwilioMessageClient(HttpClient httpClient, IOptions<TwilioOptions> options)
+    public TwilioMessageClient(HttpClient httpClient)
     {
         _httpClient = httpClient;
-        _options = options.Value;
     }
 
     public async Task<TwilioMessageSendResult> SendWhatsappMessageAsync(
         string from,
         string to,
         string body,
+        TwilioCredentials credentials,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(_options.AccountSid) || string.IsNullOrWhiteSpace(_options.AuthToken))
+        if (string.IsNullOrWhiteSpace(credentials.AccountSid) || string.IsNullOrWhiteSpace(credentials.AuthToken))
         {
             throw new InvalidOperationException("Twilio credentials are not configured.");
         }
 
-        var endpoint = $"2010-04-01/Accounts/{Uri.EscapeDataString(_options.AccountSid)}/Messages.json";
+        var accountSid = credentials.AccountSid.Trim();
+        var authToken = credentials.AuthToken.Trim();
+        var endpoint = $"2010-04-01/Accounts/{Uri.EscapeDataString(accountSid)}/Messages.json";
         var normalizedTo = PhoneNumberNormalizer.ToWhatsappAddress(to);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
@@ -40,8 +39,8 @@ public sealed class TwilioMessageClient
             })
         };
 
-        var credentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{_options.AccountSid}:{_options.AuthToken}"));
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", credentials);
+        var basicCredentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{accountSid}:{authToken}"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", basicCredentials);
 
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -67,5 +66,7 @@ public sealed class TwilioMessageClient
 
     private sealed record TwilioMessageResponse(string? Sid, string? Status);
 }
+
+public sealed record TwilioCredentials(string AccountSid, string AuthToken);
 
 public sealed record TwilioMessageSendResult(string? Sid, string? Status);

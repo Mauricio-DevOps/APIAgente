@@ -1,12 +1,17 @@
 using AtendenteWhatssApp.Extensions;
 using AtendenteWhatssApp.Options;
 using AtendenteWhatssApp.Services;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 AddLocalSupabaseEnvironment(builder.Configuration, builder.Environment.ContentRootPath);
 
 builder.Services.AddControllers();
+var dataProtectionKeysPath = ResolveDataProtectionKeysPath(builder.Configuration, builder.Environment.ContentRootPath);
+Directory.CreateDirectory(dataProtectionKeysPath);
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
 builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
 builder.Services.Configure<SeedCompanyOptions>(builder.Configuration.GetSection(SeedCompanyOptions.SectionName));
 builder.Services.Configure<InternalApiOptions>(builder.Configuration.GetSection(InternalApiOptions.SectionName));
@@ -91,4 +96,23 @@ static void AddLocalSupabaseEnvironment(ConfigurationManager configuration, stri
 
         directory = directory.Parent;
     }
+}
+
+static string ResolveDataProtectionKeysPath(IConfiguration configuration, string contentRootPath)
+{
+    var configuredPath = configuration["DataProtection:KeysPath"];
+    if (!string.IsNullOrWhiteSpace(configuredPath))
+    {
+        return Path.IsPathFullyQualified(configuredPath)
+            ? configuredPath
+            : Path.Combine(contentRootPath, configuredPath);
+    }
+
+    var homePath = Environment.GetEnvironmentVariable("HOME");
+    if (!string.IsNullOrWhiteSpace(homePath))
+    {
+        return Path.Combine(homePath, "ASP.NET", "DataProtection-Keys");
+    }
+
+    return Path.Combine(contentRootPath, "App_Data", "Keys");
 }
