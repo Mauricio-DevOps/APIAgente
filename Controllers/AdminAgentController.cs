@@ -156,6 +156,67 @@ public sealed class AdminAgentController : ControllerBase
         return Ok(saved);
     }
 
+    [HttpGet("payments/mercadopago/settings")]
+    public async Task<IActionResult> GetMercadoPagoSettings(
+        [FromQuery] string? storeId,
+        [FromServices] RestaurantPaymentClient paymentClient,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(storeId))
+        {
+            return Problem(
+                title: "Invalid Mercado Pago settings query",
+                detail: "storeId is required.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        try
+        {
+            return Ok(await paymentClient.GetMercadoPagoSettingsAsync(storeId.Trim(), cancellationToken));
+        }
+        catch (ExternalApiException error)
+        {
+            return Problem(
+                title: "Mercado Pago settings request failed",
+                detail: error.Message,
+                statusCode: error.StatusCode);
+        }
+    }
+
+    [HttpPut("payments/mercadopago/settings")]
+    public async Task<IActionResult> SaveMercadoPagoSettings(
+        [FromBody] AgentMercadoPagoSettingsUpsertRequest request,
+        [FromServices] RestaurantPaymentClient paymentClient,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.StoreId))
+        {
+            return Problem(
+                title: "Invalid Mercado Pago settings request",
+                detail: "storeId is required.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        try
+        {
+            return Ok(await paymentClient.SaveMercadoPagoSettingsAsync(
+                request with
+                {
+                    StoreId = request.StoreId.Trim(),
+                    AccessToken = NormalizeOptionalText(request.AccessToken),
+                    WebhookSecret = NormalizeOptionalText(request.WebhookSecret)
+                },
+                cancellationToken));
+        }
+        catch (ExternalApiException error)
+        {
+            return Problem(
+                title: "Mercado Pago settings request failed",
+                detail: error.Message,
+                statusCode: error.StatusCode);
+        }
+    }
+
     [HttpGet("feedback/settings")]
     public async Task<IActionResult> GetFeedbackSettings(
         [FromQuery] string? storeId,
@@ -492,6 +553,11 @@ public sealed class AdminAgentController : ControllerBase
         }
 
         return null;
+    }
+
+    private static string? NormalizeOptionalText(string? value)
+    {
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     }
 
     private ObjectResult? ValidateAutomatedCampaignRequest(AgentAutomatedCampaignUpsertRequest request)
