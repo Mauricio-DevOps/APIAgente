@@ -710,6 +710,19 @@ public sealed record AgentNotificationSettingsUpsertRequest(
     string? TwilioAccountSid,
     string? TwilioAuthToken);
 
+public sealed record AgentMercadoPagoSettingsResponse(
+    string StoreId,
+    bool IsEnabled,
+    bool HasAccessToken,
+    bool HasWebhookSecret,
+    string? MercadoPagoUserId,
+    string UpdatedAtUtc);
+
+public sealed record AgentMercadoPagoSettingsUpsertRequest(
+    [param: Required] string StoreId,
+    string? AccessToken,
+    string? WebhookSecret);
+
 public sealed record AgentPersonaFaqResponse(
     string Id,
     string Question,
